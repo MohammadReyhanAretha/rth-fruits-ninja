@@ -1,0 +1,18 @@
+{
+  "name": "rth-fruits-ninja",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:mediapipe": "node scripts/copy-mediapipe.mjs",
+    "dev": "node scripts/copy-mediapipe.mjs && vite",
+    "build": "node scripts/copy-mediapipe.mjs && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@mediapipe/hands": "^0.4.1675469240"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.netlify/
+.env
+.env.*
+public/wasm/
+public/mediapipe/
+*.log
+.DS_Store
+Thumbs.db

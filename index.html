@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1d1109" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>rth. Fruits Ninja — MediaPipe Dojo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&family=Shojumaru&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Hidden webcam source element (playsinline + webkit-playsinline for iOS/Android) -->
+      <video id="webcam" playsinline webkit-playsinline muted autoplay></video>
+
+      <!-- Main full-screen 60fps game canvas -->
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top HUD (visible during gameplay) -->
+      <header id="hud" class="hud hidden">
+        <div class="hud-left">
+          <div class="score-panel">
+            <div class="score-icon" aria-hidden="true">🍉</div>
+            <div class="score-values">
+              <div id="score-value" class="score-number">0</div>
+              <div class="best-row">TERBAIK <span id="best-value">0</span></div>
+            </div>
+          </div>
+          <div id="wave-badge" class="pill-badge">Gelombang 1</div>
+        </div>
+
+        <div class="hud-center">
+          <div id="tracking-pill" class="status-pill">
+            <span class="status-dot"></span>
+            <span id="tracking-text">Menyiapkan MediaPipe...</span>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div id="lives-container" class="lives-panel" aria-label="Nyawa tersisa">
+            <span class="life-x" data-life="0">✕</span>
+            <span class="life-x" data-life="1">✕</span>
+            <span class="life-x" data-life="2">✕</span>
+          </div>
+          <div class="hud-actions">
+            <button id="btn-bg-mode" class="icon-btn" title="Ubah tampilan kamera/dojo">
+              <span id="bg-mode-label">Kamera</span>
+            </button>
+            <button id="btn-mute" class="icon-btn" title="Suara Hidup/Mati">🔊</button>
+            <button id="btn-pause" class="icon-btn" title="Jeda">⏸</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Start / Title Screen Overlay -->
+      <section id="start-screen" class="overlay-screen">
+        <div class="dojo-card">
+          <div class="dojo-emblem">⚔️ MEDIAPIPE HAND TRACKING • PC &amp; MOBILE</div>
+          <h1 class="game-title">
+            <span class="title-prefix">rth.</span>
+            <span class="title-fruits">FRUITS</span>
+            <span class="title-ninja">NINJA</span>
+          </h1>
+          <p class="subtitle">
+            Ayunkan jari telunjuk di depan kamera atau usap layar HP untuk menebas buah!<br />
+            Mode Classic: <strong>3 Nyawa</strong> • Hindari <strong>Bom</strong> • Raih <strong>Combo</strong>!
+          </p>
+
+          <div class="feature-strip">
+            <div class="feature-chip">
+              <span class="chip-emoji">☝️</span>
+              <span>Jari Telunjuk = Pedang</span>
+            </div>
+            <div class="feature-chip">
+              <span class="chip-emoji">🔥</span>
+              <span>3+ Buah = Combo Bonus</span>
+            </div>
+            <div class="feature-chip">
+              <span class="chip-emoji">💣</span>
+              <span>Jangan Tebas Bom!</span>
+            </div>
+          </div>
+
+          <div class="start-actions">
+            <button id="btn-start-camera" class="btn-primary">
+              <span>🎥 Mulai dengan Kamera</span>
+            </button>
+            <button id="btn-start-mouse" class="btn-secondary">
+              <span>🖱️ Main dengan Mouse / Sentuh</span>
+            </button>
+          </div>
+
+          <div id="camera-status-box" class="camera-status hidden">
+            <div class="spinner"></div>
+            <span id="camera-status-text">Memuat model MediaPipe Hands...</span>
+          </div>
+
+          <div class="best-banner">
+            Rekor Terbaik: <strong id="start-best-score">0</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="pause-screen" class="overlay-screen hidden">
+        <div class="dojo-card compact-card">
+          <h2 class="modal-title">JEDA DOJO</h2>
+          <p class="subtitle">Tarik napas sejenak, pendekar.</p>
+          <div class="start-actions">
+            <button id="btn-resume" class="btn-primary">▶ Lanjutkan</button>
+            <button id="btn-restart-pause" class="btn-secondary">↺ Ulangi</button>
+            <button id="btn-home-pause" class="btn-ghost">Menu Utama</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Game Over Overlay -->
+      <section id="gameover-screen" class="overlay-screen hidden">
+        <div class="dojo-card gameover-card">
+          <div id="gameover-reason" class="gameover-reason">NYAWA HABIS!</div>
+          <h2 class="modal-title gameover-title">GAME OVER</h2>
+
+          <div id="new-record-badge" class="new-record hidden">🏆 REKOR BARU!</div>
+
+          <div class="final-score-box">
+            <div class="final-score-label">SKOR AKHIR</div>
+            <div id="final-score" class="final-score-number">0</div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-item">
+              <div class="stat-label">Buah Tertebas</div>
+              <div id="stat-sliced" class="stat-val">0</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Combo Terbaik</div>
+              <div id="stat-combo" class="stat-val">0x</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">Rekor Terbaik</div>
+              <div id="stat-best" class="stat-val">0</div>
+            </div>
+          </div>
+
+          <div class="start-actions">
+            <button id="btn-play-again" class="btn-primary">⚔️ Main Lagi</button>
+            <button id="btn-home-gameover" class="btn-secondary">Menu Utama</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
