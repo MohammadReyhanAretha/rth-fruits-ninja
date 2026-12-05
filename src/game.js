@@ -790,13 +790,13 @@ export class NinjaFruitsGame {
 
     for (const hand of this.lastHands) {
       const { tip, landmarks, source } = hand;
-      const isMotionBoost = source === "motion";
+      const isFastLock = source === "fast_lock";
 
       ctx.save();
 
       if (landmarks) {
-        // Subtle full-hand skeleton guide so player sees tracking quality clearly
-        ctx.strokeStyle = "rgba(255, 224, 130, 0.24)";
+        // Subtle full-hand skeleton guide aligned with live fingertip
+        ctx.strokeStyle = "rgba(255, 224, 130, 0.22)";
         ctx.lineWidth = 2;
         ctx.lineCap = "round";
         const chains = [
@@ -817,7 +817,7 @@ export class NinjaFruitsGame {
         }
 
         // Highlighted index finger line (5 -> 6 -> 7 -> 8)
-        ctx.strokeStyle = "rgba(103, 232, 249, 0.55)";
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.62)";
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(landmarks[5].x, landmarks[5].y);
@@ -827,13 +827,13 @@ export class NinjaFruitsGame {
         ctx.stroke();
       }
 
-      // Glowing katana fingertip ring (turns golden-bright during optical fast-slash boost)
-      const orbRadius = (isMotionBoost ? 28 : 22) * pulse;
-      const glow = ctx.createRadialGradient(tip.x, tip.y, 2, tip.x, tip.y, orbRadius);
-      glow.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+      // Precision index-fingertip lock marker
+      const orbRadius = (isFastLock ? 24 : 20) * pulse;
+      const glow = ctx.createRadialGradient(tip.x, tip.y, 1.5, tip.x, tip.y, orbRadius);
+      glow.addColorStop(0, "rgba(255, 255, 255, 0.98)");
       glow.addColorStop(
-        0.35,
-        isMotionBoost ? "rgba(255, 215, 70, 0.78)" : "rgba(103, 232, 249, 0.65)"
+        0.38,
+        isFastLock ? "rgba(255, 215, 70, 0.72)" : "rgba(103, 232, 249, 0.68)"
       );
       glow.addColorStop(1, "rgba(103, 232, 249, 0)");
       ctx.fillStyle = glow;
@@ -841,11 +841,17 @@ export class NinjaFruitsGame {
       ctx.arc(tip.x, tip.y, orbRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = isMotionBoost ? "#ffe066" : "#ffffff";
-      ctx.lineWidth = isMotionBoost ? 2.5 : 2;
+      ctx.strokeStyle = isFastLock ? "#ffe066" : "#ffffff";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(tip.x, tip.y, (isMotionBoost ? 9 : 7) * pulse, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, 6.5 * pulse, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Exact center pin dot on the index fingertip
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
   }
