@@ -290,12 +290,14 @@ export class NinjaFruitsGame {
     const prev = trail.length > 0 ? trail[trail.length - 1] : null;
     let speed = 0;
     if (prev) {
-      const dtSec = Math.max(0.004, (nowMs - prev.time) / 1000);
       const dist = Math.hypot(x - prev.x, y - prev.y);
+      if (dist < 1.5) return;
+
+      const dtSec = Math.max(0.004, (nowMs - prev.time) / 1000);
       speed = dist / dtSec;
 
-      if (speed > 1250 && this.state === "playing") {
-        this.sound.playWhoosh(Math.min(1, (speed - 1100) / 1800));
+      if (speed > 1150 && this.state === "playing") {
+        this.sound.playWhoosh(Math.min(1, (speed - 1000) / 1800));
       }
 
       const maxJump = Math.max(this.width, this.height) * 0.78;
@@ -541,10 +543,12 @@ export class NinjaFruitsGame {
       this.lastHands = hands;
       if (this.state === "playing") {
         for (const hand of hands) {
-          this._pushBladePoint(hand.id, hand.tip.x, hand.tip.y, nowMs);
+          if (hand.updated) {
+            this._pushBladePoint(hand.id, hand.tip.x, hand.tip.y, nowMs);
+          }
         }
       }
-      this.callbacks.onTrackingUpdate?.(hands.length, this.handTracker.motionBoostActive);
+      this.callbacks.onTrackingUpdate?.(hands.length);
     }
 
     // Expire old blade trail points
@@ -789,13 +793,12 @@ export class NinjaFruitsGame {
     const pulse = 1 + Math.sin(nowMs * 0.012) * 0.14;
 
     for (const hand of this.lastHands) {
-      const { tip, landmarks, source } = hand;
-      const isFastLock = source === "fast_lock";
+      const { tip, landmarks } = hand;
 
       ctx.save();
 
       if (landmarks) {
-        // Subtle full-hand skeleton guide aligned with live fingertip
+        // Subtle full-hand skeleton guide aligned 1:1 with live MediaPipe landmarks
         ctx.strokeStyle = "rgba(255, 224, 130, 0.22)";
         ctx.lineWidth = 2;
         ctx.lineCap = "round";
@@ -816,8 +819,8 @@ export class NinjaFruitsGame {
           ctx.stroke();
         }
 
-        // Highlighted index finger line (5 -> 6 -> 7 -> 8)
-        ctx.strokeStyle = "rgba(103, 232, 249, 0.62)";
+        // Highlighted index finger line (5 -> 6 -> 7 -> tip)
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.65)";
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(landmarks[5].x, landmarks[5].y);
@@ -827,27 +830,24 @@ export class NinjaFruitsGame {
         ctx.stroke();
       }
 
-      // Precision index-fingertip lock marker
-      const orbRadius = (isFastLock ? 24 : 20) * pulse;
+      // Precision index-fingertip katana cursor
+      const orbRadius = 20 * pulse;
       const glow = ctx.createRadialGradient(tip.x, tip.y, 1.5, tip.x, tip.y, orbRadius);
       glow.addColorStop(0, "rgba(255, 255, 255, 0.98)");
-      glow.addColorStop(
-        0.38,
-        isFastLock ? "rgba(255, 215, 70, 0.72)" : "rgba(103, 232, 249, 0.68)"
-      );
+      glow.addColorStop(0.38, "rgba(103, 232, 249, 0.7)");
       glow.addColorStop(1, "rgba(103, 232, 249, 0)");
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(tip.x, tip.y, orbRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = isFastLock ? "#ffe066" : "#ffffff";
+      ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(tip.x, tip.y, 6.5 * pulse, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Exact center pin dot on the index fingertip
+      // Exact center pin dot on index fingertip (landmark 8)
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(tip.x, tip.y, 2.5, 0, Math.PI * 2);
