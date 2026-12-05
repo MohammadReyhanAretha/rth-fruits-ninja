@@ -298,8 +298,8 @@ export class NinjaFruitsGame {
         this.sound.playWhoosh(Math.min(1, (speed - 1100) / 1800));
       }
 
-      const maxJump = Math.max(this.width, this.height) * 0.45;
-      if (this.state === "playing" && dist < maxJump && (dist > 5 || speed > 200)) {
+      const maxJump = Math.max(this.width, this.height) * 0.78;
+      if (this.state === "playing" && dist < maxJump && (dist > 4 || speed > 180)) {
         this._checkSliceSegment(bladeId, prev.x, prev.y, x, y, nowMs);
       }
     }
@@ -317,7 +317,7 @@ export class NinjaFruitsGame {
       if (obj.sliced) continue;
 
       // Generous hit area for fruits, fair tighter area for bombs
-      const hitRadius = obj.isBomb ? obj.radius * 0.86 : obj.radius * 1.15;
+      const hitRadius = obj.isBomb ? obj.radius * 0.82 : obj.radius * 1.2;
       const dSq = distSqPointToSegment(obj.x, obj.y, x1, y1, x2, y2);
 
       if (dSq <= hitRadius * hitRadius) {
@@ -544,7 +544,7 @@ export class NinjaFruitsGame {
           this._pushBladePoint(hand.id, hand.tip.x, hand.tip.y, nowMs);
         }
       }
-      this.callbacks.onTrackingUpdate?.(hands.length);
+      this.callbacks.onTrackingUpdate?.(hands.length, this.handTracker.motionBoostActive);
     }
 
     // Expire old blade trail points
@@ -789,54 +789,62 @@ export class NinjaFruitsGame {
     const pulse = 1 + Math.sin(nowMs * 0.012) * 0.14;
 
     for (const hand of this.lastHands) {
-      const { tip, landmarks } = hand;
+      const { tip, landmarks, source } = hand;
+      const isMotionBoost = source === "motion";
 
-      // Subtle full-hand skeleton guide so player sees tracking quality clearly
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 224, 130, 0.24)";
-      ctx.lineWidth = 2;
-      ctx.lineCap = "round";
-      const chains = [
-        [0, 1, 2, 3, 4],
-        [0, 5, 6, 7, 8],
-        [5, 9, 10, 11, 12],
-        [9, 13, 14, 15, 16],
-        [13, 17, 18, 19, 20],
-        [0, 17],
-      ];
-      for (const chain of chains) {
-        ctx.beginPath();
-        ctx.moveTo(landmarks[chain[0]].x, landmarks[chain[0]].y);
-        for (let i = 1; i < chain.length; i++) {
-          ctx.lineTo(landmarks[chain[i]].x, landmarks[chain[i]].y);
+
+      if (landmarks) {
+        // Subtle full-hand skeleton guide so player sees tracking quality clearly
+        ctx.strokeStyle = "rgba(255, 224, 130, 0.24)";
+        ctx.lineWidth = 2;
+        ctx.lineCap = "round";
+        const chains = [
+          [0, 1, 2, 3, 4],
+          [0, 5, 6, 7, 8],
+          [5, 9, 10, 11, 12],
+          [9, 13, 14, 15, 16],
+          [13, 17, 18, 19, 20],
+          [0, 17],
+        ];
+        for (const chain of chains) {
+          ctx.beginPath();
+          ctx.moveTo(landmarks[chain[0]].x, landmarks[chain[0]].y);
+          for (let i = 1; i < chain.length; i++) {
+            ctx.lineTo(landmarks[chain[i]].x, landmarks[chain[i]].y);
+          }
+          ctx.stroke();
         }
+
+        // Highlighted index finger line (5 -> 6 -> 7 -> 8)
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.55)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(landmarks[5].x, landmarks[5].y);
+        ctx.lineTo(landmarks[6].x, landmarks[6].y);
+        ctx.lineTo(landmarks[7].x, landmarks[7].y);
+        ctx.lineTo(tip.x, tip.y);
         ctx.stroke();
       }
 
-      // Highlighted index finger line (5 -> 6 -> 7 -> 8)
-      ctx.strokeStyle = "rgba(103, 232, 249, 0.55)";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(landmarks[5].x, landmarks[5].y);
-      ctx.lineTo(landmarks[6].x, landmarks[6].y);
-      ctx.lineTo(landmarks[7].x, landmarks[7].y);
-      ctx.lineTo(tip.x, tip.y);
-      ctx.stroke();
-
-      // Glowing katana fingertip ring
-      const glow = ctx.createRadialGradient(tip.x, tip.y, 2, tip.x, tip.y, 22 * pulse);
+      // Glowing katana fingertip ring (turns golden-bright during optical fast-slash boost)
+      const orbRadius = (isMotionBoost ? 28 : 22) * pulse;
+      const glow = ctx.createRadialGradient(tip.x, tip.y, 2, tip.x, tip.y, orbRadius);
       glow.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-      glow.addColorStop(0.35, "rgba(103, 232, 249, 0.65)");
+      glow.addColorStop(
+        0.35,
+        isMotionBoost ? "rgba(255, 215, 70, 0.78)" : "rgba(103, 232, 249, 0.65)"
+      );
       glow.addColorStop(1, "rgba(103, 232, 249, 0)");
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(tip.x, tip.y, 22 * pulse, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, orbRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isMotionBoost ? "#ffe066" : "#ffffff";
+      ctx.lineWidth = isMotionBoost ? 2.5 : 2;
       ctx.beginPath();
-      ctx.arc(tip.x, tip.y, 7 * pulse, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, (isMotionBoost ? 9 : 7) * pulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }

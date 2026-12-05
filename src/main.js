@@ -77,11 +77,14 @@ function updateBgButton(mode) {
   btnBgMode.classList.toggle("hidden", activeInputMode === "mouse");
 }
 
-function setTrackingIndicator(mode, handCount = 0) {
+function setTrackingIndicator(mode, handCount = 0, motionBoost = false) {
   trackingPillEl.classList.remove("ready", "mouse");
   if (mode === "mouse") {
     trackingPillEl.classList.add("mouse");
     trackingTextEl.textContent = "Mode Mouse / Sentuh";
+  } else if (motionBoost) {
+    trackingPillEl.classList.add("ready");
+    trackingTextEl.textContent = "Tebasan Cepat ⚡";
   } else if (handCount > 0) {
     trackingPillEl.classList.add("ready");
     trackingTextEl.textContent =
@@ -101,9 +104,9 @@ const game = new NinjaFruitsGame({
   callbacks: {
     onHudUpdate: updateHud,
     onBgModeChange: updateBgButton,
-    onTrackingUpdate: (handCount) => {
+    onTrackingUpdate: (handCount, motionBoost) => {
       if (activeInputMode === "camera") {
-        setTrackingIndicator("camera", handCount);
+        setTrackingIndicator("camera", handCount, motionBoost);
       }
     },
     onPauseChange: (isPaused) => {
