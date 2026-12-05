@@ -1,17 +1,17 @@
 /**
- * Ultra-low-latency direct-GPU MediaPipe Hands tracker for rth. Fruits Ninja.
- *
- * Key design choices for rock-solid, zero-lag index fingertip (landmark 8) tracking:
- * 1) Feeds <video> directly to MediaPipe WebGL — ZERO canvas copies and ZERO
- *    getImageData() GPU->CPU stalls.
- * 2) Uses requestVideoFrameCallback (when supported) to trigger inference the
- *    instant a new camera frame arrives, cutting pipeline delay in half.
- * 3) Uses lite model (modelComplexity: 0) on 640x480 @ 30-60fps for maximum
- *    tracking FPS so fast hand swings stay locked natively.
- * 4) Uses a One-Euro Filter directly on landmark[8] (index fingertip):
- *    rock-solid zero tremor when still, alpha -> 1.0 (zero lag) when moving fast.
- * 5) Never invents fake positions from arm/body motion — the cursor stays
- *    strictly on the real index fingertip at all speeds.
+ * Ultra-fast direct-GPU MediaPipe Hands tracker tuned for rapid Fruit Ninja slashes:
+ * 1) maxNumHands: 1 -> skips the heavy full-frame Palm Detector once locked,
+ *    nearly DOUBLING tracking FPS so fast swings stay inside the ROI naturally.
+ * 2) Direct <video> GPU upload + requestVideoFrameCallback pump -> minimum latency,
+ *    zero canvas copies, zero getImageData() GPU stalls.
+ * 3) Tolerant fast-motion thresholds (minTrackingConfidence: 0.12) to keep tracking
+ *    through moderate motion blur.
+ * 4) One-Euro Filter directly on landmark[8] (index fingertip): rock-solid at rest,
+ *    zero lag at high speed.
+ * 5) Pure Kinematic Fingertip Coasting: if an ultra-fast whip temporarily blurs
+ *    MediaPipe for 1-6 frames, smoothly continues along the fingertip's real momentum
+ *    arc with friction (up to 220ms) — never jumping to the arm/body and never
+ *    drifting when moving slowly.
  */
 
 let handsScriptPromise = null;
@@ -40,12 +40,8 @@ function loadLocalHandsScript() {
   return handsScriptPromise;
 }
 
-/**
- * Classic 1€ (One-Euro) adaptive low-pass filter:
- * Eliminates jitter at rest while introducing near-zero lag during fast motion.
- */
 class OneEuroFilter {
-  constructor(minCutoff = 2.4, beta = 0.045, dCutoff = 1.0) {
+  constructor(minCutoff = 2.6, beta = 0.055, dCutoff = 1.0) {
     this.minCutoff = minCutoff;
     this.beta = beta;
     this.dCutoff = dCutoff;
@@ -59,11 +55,15 @@ class OneEuroFilter {
     return 1 / (1 + tau / dt);
   }
 
+  reset(x, tMs) {
+    this.xPrev = x;
+    this.dxPrev = 0;
+    this.tPrev = tMs;
+  }
+
   filter(x, tMs) {
     if (this.xPrev === null || this.tPrev === null) {
-      this.xPrev = x;
-      this.dxPrev = 0;
-      this.tPrev = tMs;
+      this.reset(x, tMs);
       return x;
     }
 
@@ -75,7 +75,6 @@ class OneEuroFilter {
     const dxHat = this.dxPrev + aD * (dx - this.dxPrev);
     this.dxPrev = dxHat;
 
-    // Higher speed => much higher cutoff => alpha approaches 1.0 (zero lag!)
     const cutoff = this.minCutoff + this.beta * Math.abs(dxHat);
     const aX = this._alpha(cutoff, dt);
     const xHat = this.xPrev + aX * (x - this.xPrev);
@@ -98,8 +97,8 @@ export class HandTracker {
     this.resultsVersion = 0;
     this.lastProcessedVersion = -1;
 
-    this.trackedHands = new Map();
-    this.nextTrackId = 1;
+    this.track = null;
+    this.bladeCounter = 1;
     this.latestHands = [];
   }
 
@@ -113,7 +112,6 @@ export class HandTracker {
       );
     }
 
-    // Native 640x480 @ high FPS: crisp video, minimal motion blur, fastest GPU upload
     this.stream = await navigator.mediaDevices.getUserMedia({
       video: {
         width: { ideal: 640 },
@@ -143,11 +141,11 @@ export class HandTracker {
       });
 
       hands.setOptions({
-        maxNumHands: 2,
-        // Lite model runs ~2.5-3x faster than full model => tracks fast swipes natively
+        // 1 hand skips full-frame palm detection once locked => ~2x higher tracking FPS!
+        maxNumHands: 1,
         modelComplexity: 0,
-        minDetectionConfidence: 0.3,
-        minTrackingConfidence: 0.25,
+        minDetectionConfidence: 0.2,
+        minTrackingConfidence: 0.12,
       });
 
       hands.onResults((results) => {
@@ -171,7 +169,6 @@ export class HandTracker {
         ),
       ]);
 
-      // Warm up directly on the live <video> element (zero canvas copy)
       if (this.video.readyState >= 2 && this.video.videoWidth > 0) {
         await Promise.race([
           hands.send({ image: this.video }),
@@ -187,10 +184,6 @@ export class HandTracker {
     onStatus?.("MediaPipe siap!");
   }
 
-  /**
-   * Dedicated camera-frame pump: dispatches each freshly decoded video frame
-   * straight to MediaPipe on GPU the instant it arrives.
-   */
   _startCameraPump() {
     if (this.pumpActive) return;
     this.pumpActive = true;
@@ -250,7 +243,8 @@ export class HandTracker {
   }
 
   /**
-   * Returns exact mirrored canvas-space index fingertip coordinates (landmark 8).
+   * Returns exact mirrored canvas-space index fingertip coordinates (landmark 8),
+   * with smooth kinematic momentum coasting during brief fast-swipe motion blur.
    */
   detect(canvasWidth, canvasHeight, nowMs = performance.now()) {
     if (
@@ -262,7 +256,7 @@ export class HandTracker {
       return this.latestHands;
     }
 
-    // Fallback frame trigger for browsers without requestVideoFrameCallback
+    // Fallback frame trigger when requestVideoFrameCallback is unavailable
     if (
       typeof this.video.requestVideoFrameCallback !== "function" &&
       !this.isSending &&
@@ -278,95 +272,121 @@ export class HandTracker {
         });
     }
 
+    let freshDetection = false;
     if (this.resultsVersion !== this.lastProcessedVersion && this.rawResults) {
       this.lastProcessedVersion = this.resultsVersion;
       const normToCanvas = this._getNormToCanvas(canvasWidth, canvasHeight);
-      this._processResults(canvasWidth, canvasHeight, normToCanvas, nowMs);
+      freshDetection = this._processResults(normToCanvas, nowMs);
     }
 
-    // Keep track alive very briefly (85ms ~ 2 frames) so single-frame blur doesn't
-    // break the blade ID, without ever drifting away from the real fingertip.
-    const HOLD_MS = 85;
-    const output = [];
+    if (!this.track) {
+      this.latestHands = [];
+      return this.latestHands;
+    }
 
-    for (const [id, track] of this.trackedHands.entries()) {
-      const age = nowMs - track.lastSeen;
-      if (age > HOLD_MS) {
-        this.trackedHands.delete(id);
-        continue;
+    const t = this.track;
+    const mpAge = nowMs - t.lastMediaPipeSeen;
+    const speed = Math.hypot(t.vx, t.vy);
+
+    // Hold briefly when calm (75ms), coast through whip-blur when moving fast (up to 220ms)
+    const maxCoastMs = speed > 280 ? 220 : 75;
+    if (mpAge > maxCoastMs) {
+      this.track = null;
+      this.latestHands = [];
+      return this.latestHands;
+    }
+
+    let updated = freshDetection;
+
+    // Pure kinematic momentum coasting ONLY when MediaPipe drops mid-fast-swipe
+    if (!freshDetection && mpAge > 38 && speed > 280) {
+      const dt = Math.min(0.035, Math.max(0.004, (nowMs - t.lastStepMs) / 1000));
+      const friction = Math.exp(-5.2 * dt);
+      t.vx *= friction;
+      t.vy *= friction;
+      const nextX = Math.max(0, Math.min(canvasWidth, t.x + t.vx * dt));
+      const nextY = Math.max(0, Math.min(canvasHeight, t.y + t.vy * dt));
+
+      const moved = Math.hypot(nextX - t.x, nextY - t.y);
+      t.x = nextX;
+      t.y = nextY;
+      t.lastStepMs = nowMs;
+      // Translate skeleton along with fingertip coasting so visual stays cohesive
+      if (t.landmarks && moved > 0.5) {
+        const dx = nextX - t.landmarks[8].x;
+        const dy = nextY - t.landmarks[8].y;
+        t.landmarks = t.landmarks.map((p) => ({ x: p.x + dx, y: p.y + dy }));
       }
-
-      output.push({
-        id,
-        tip: { x: track.x, y: track.y },
-        landmarks: track.landmarks,
-        updated: track.updatedThisFrame,
-      });
-      track.updatedThisFrame = false;
+      if (moved >= 1.5) {
+        updated = true;
+      }
     }
 
-    this.latestHands = output;
-    return output;
+    this.latestHands = [
+      {
+        id: t.id,
+        tip: { x: t.x, y: t.y },
+        landmarks: mpAge <= 90 ? t.landmarks : null,
+        updated,
+      },
+    ];
+    return this.latestHands;
   }
 
-  _processResults(canvasWidth, canvasHeight, normToCanvas, nowMs) {
+  _processResults(normToCanvas, nowMs) {
     const rawHands = this.rawResults.multiHandLandmarks || [];
-    if (rawHands.length === 0) return;
+    if (rawHands.length === 0) return false;
 
-    const detections = rawHands.map((lms) => {
-      const mapped = lms.map((lm) => normToCanvas(lm.x, lm.y));
-      return {
-        tip: mapped[8], // Exact index fingertip
+    const mapped = rawHands[0].map((lm) => normToCanvas(lm.x, lm.y));
+    const tip = mapped[8]; // Exact index fingertip
+
+    if (!this.track) {
+      const filterX = new OneEuroFilter(2.6, 0.055, 1.0);
+      const filterY = new OneEuroFilter(2.6, 0.055, 1.0);
+      filterX.reset(tip.x, nowMs);
+      filterY.reset(tip.y, nowMs);
+
+      this.track = {
+        id: `blade-${this.bladeCounter++}`,
+        x: tip.x,
+        y: tip.y,
+        rawX: tip.x,
+        rawY: tip.y,
+        vx: 0,
+        vy: 0,
+        filterX,
+        filterY,
         landmarks: mapped,
+        lastMediaPipeSeen: nowMs,
+        lastStepMs: nowMs,
       };
-    });
-
-    // Match by nearest spatial proximity (generous radius so fast swipes keep same ID)
-    const unmatchedTrackIds = new Set(this.trackedHands.keys());
-    const maxMatchDist = Math.max(canvasWidth, canvasHeight) * 0.72;
-
-    for (const det of detections) {
-      let bestId = null;
-      let bestDist = maxMatchDist;
-
-      for (const id of unmatchedTrackIds) {
-        const t = this.trackedHands.get(id);
-        const d = Math.hypot(det.tip.x - t.x, det.tip.y - t.y);
-        if (d < bestDist) {
-          bestDist = d;
-          bestId = id;
-        }
-      }
-
-      if (bestId !== null) {
-        unmatchedTrackIds.delete(bestId);
-        const track = this.trackedHands.get(bestId);
-        const fx = track.filterX.filter(det.tip.x, nowMs);
-        const fy = track.filterY.filter(det.tip.y, nowMs);
-
-        track.x = fx;
-        track.y = fy;
-        track.landmarks = det.landmarks;
-        track.lastSeen = nowMs;
-        track.updatedThisFrame = true;
-      } else {
-        const newId = `blade-${this.nextTrackId++}`;
-        const filterX = new OneEuroFilter(2.4, 0.045, 1.0);
-        const filterY = new OneEuroFilter(2.4, 0.045, 1.0);
-        const fx = filterX.filter(det.tip.x, nowMs);
-        const fy = filterY.filter(det.tip.y, nowMs);
-
-        this.trackedHands.set(newId, {
-          x: fx,
-          y: fy,
-          filterX,
-          filterY,
-          landmarks: det.landmarks,
-          lastSeen: nowMs,
-          updatedThisFrame: true,
-        });
-      }
+      return true;
     }
+
+    const t = this.track;
+    const dtSec = Math.max(0.01, (nowMs - t.lastMediaPipeSeen) / 1000);
+    const rawVx = Math.max(-3400, Math.min(3400, (tip.x - t.rawX) / dtSec));
+    const rawVy = Math.max(-3400, Math.min(3400, (tip.y - t.rawY) / dtSec));
+
+    // If re-acquiring after brief blur coasting, reset filter cleanly to avoid rubber-banding
+    if (nowMs - t.lastMediaPipeSeen > 55) {
+      t.filterX.reset(tip.x, nowMs);
+      t.filterY.reset(tip.y, nowMs);
+      t.x = tip.x;
+      t.y = tip.y;
+    } else {
+      t.x = t.filterX.filter(tip.x, nowMs);
+      t.y = t.filterY.filter(tip.y, nowMs);
+    }
+
+    t.rawX = tip.x;
+    t.rawY = tip.y;
+    t.vx = t.vx * 0.3 + rawVx * 0.7;
+    t.vy = t.vy * 0.3 + rawVy * 0.7;
+    t.landmarks = mapped;
+    t.lastMediaPipeSeen = nowMs;
+    t.lastStepMs = nowMs;
+    return true;
   }
 
   stop() {
@@ -379,7 +399,7 @@ export class HandTracker {
     this.isReady = false;
     this.isSending = false;
     this.rawResults = null;
-    this.trackedHands.clear();
+    this.track = null;
     this.latestHands = [];
   }
 }
